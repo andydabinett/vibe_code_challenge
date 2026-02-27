@@ -1,0 +1,752 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>JOCO Shift</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=DM+Sans:opsz,wght@9..40,400;9..40,500;9..40,600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"/>
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<style>
+:root {
+  --bg-base:       #0F0E0C;
+  --bg-surface:    #1A1916;
+  --bg-elevated:   #242220;
+  --border:        #2E2C29;
+  --amber:         #F59E0B;
+  --amber-dim:     #92610A;
+  --amber-glow:    rgba(245,158,11,0.15);
+  --green:         #22C55E;
+  --red:           #EF4444;
+  --yellow:        #EAB308;
+  --blue:          #60A5FA;
+  --text-primary:  #F5F0E8;
+  --text-secondary:#9B9488;
+  --text-dim:      #5C584F;
+  --strip-h:       80px;
+  --strip-exp:     420px;
+  --topbar-h:      48px;
+}
+
+* { margin:0; padding:0; box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+
+html,body {
+  height:100%; width:100%; overflow:hidden;
+  background:var(--bg-base);
+  font-family:'DM Sans',sans-serif;
+  color:var(--text-primary);
+}
+
+/* ── TOP BAR ── */
+#topbar {
+  position:fixed; top:0; left:0; right:0;
+  height:var(--topbar-h);
+  background:var(--bg-base);
+  border-bottom:1px solid var(--border);
+  display:flex; align-items:center; justify-content:space-between;
+  padding:0 16px; z-index:1000;
+}
+.tb-left { display:flex; align-items:center; gap:10px; }
+.logo {
+  font-family:'IBM Plex Mono',monospace;
+  font-weight:600; font-size:14px;
+  color:var(--amber); letter-spacing:.12em;
+}
+.vdiv { width:1px; height:16px; background:var(--border); }
+.active-dot {
+  width:6px; height:6px; border-radius:50%;
+  background:var(--green);
+  animation:blink 2s ease-in-out infinite;
+}
+@keyframes blink { 0%,100%{opacity:1;transform:scale(1)} 50%{opacity:.3;transform:scale(.6)} }
+#timer {
+  font-family:'IBM Plex Mono',monospace;
+  font-size:15px; font-weight:600; letter-spacing:.04em;
+}
+#wx-badge {
+  font-size:12px; font-weight:500;
+  color:var(--yellow);
+  background:rgba(234,179,8,.12);
+  border:1px solid rgba(234,179,8,.3);
+  padding:4px 10px; border-radius:20px;
+  cursor:pointer; transition:background .2s;
+  white-space:nowrap;
+}
+#wx-badge:hover { background:rgba(234,179,8,.22); }
+
+/* ── WEATHER BANNER ── */
+#wx-banner {
+  position:fixed; top:var(--topbar-h); left:0; right:0;
+  background:linear-gradient(135deg,#1A1400,#1F1800);
+  border-bottom:1px solid rgba(234,179,8,.3);
+  padding:10px 16px;
+  display:flex; align-items:center; justify-content:space-between;
+  z-index:999;
+  transform:translateY(-100%);
+  transition:transform .35s cubic-bezier(.16,1,.3,1);
+}
+#wx-banner.show { transform:translateY(0); }
+.wx-text { font-size:13px; font-weight:500; color:var(--yellow); }
+.wx-sub { font-size:11px; color:var(--text-secondary); margin-top:2px; }
+.wx-dismiss { font-size:18px; color:var(--text-dim); cursor:pointer; padding:4px; line-height:1; }
+
+/* ── MAP ── */
+#map {
+  position:fixed;
+  top:var(--topbar-h); left:0; right:0;
+  bottom:var(--strip-h);
+  z-index:1;
+  transition:bottom .35s cubic-bezier(.16,1,.3,1), top .35s cubic-bezier(.16,1,.3,1);
+}
+#map.banner { top:calc(var(--topbar-h) + 42px); }
+.leaflet-container { background:var(--bg-base) !important; }
+.leaflet-attribution-flag { display:none !important; }
+.leaflet-control-attribution {
+  background:rgba(15,14,12,.8) !important;
+  color:var(--text-dim) !important; font-size:9px !important;
+}
+.leaflet-control-attribution a { color:var(--text-dim) !important; }
+
+/* ── MARKERS ── */
+.m-wrap { display:flex; flex-direction:column; align-items:center; cursor:pointer; }
+.m-pin {
+  width:38px; height:38px; border-radius:8px;
+  display:flex; align-items:center; justify-content:center;
+  font-size:17px; border:1.5px solid; position:relative;
+  background:rgba(26,25,22,.94);
+}
+.m-pin::after {
+  content:''; position:absolute; bottom:-6px; left:50%;
+  transform:translateX(-50%);
+  border:5px solid transparent;
+}
+.m-wc  { border-color:var(--gc,#22C55E); color:var(--gc,#22C55E); }
+.m-wc::after  { border-top-color:var(--gc,#22C55E); }
+.m-hub { border-color:var(--amber); color:var(--amber); }
+.m-hub::after { border-top-color:var(--amber); }
+.m-fuel{ border-color:var(--blue);  color:var(--blue); }
+.m-fuel::after{ border-top-color:var(--blue); }
+.m-pulse {
+  position:absolute; top:-5px; left:-5px; right:-5px; bottom:-5px;
+  border-radius:12px; border:2px solid var(--amber);
+  animation:mpulse 2s ease-in-out infinite; pointer-events:none;
+}
+@keyframes mpulse { 0%,100%{opacity:.9;transform:scale(1)} 50%{opacity:0;transform:scale(1.35)} }
+.m-user {
+  width:14px; height:14px; border-radius:50%;
+  background:var(--amber); border:3px solid #0F0E0C;
+  box-shadow:0 0 0 3px var(--amber),0 0 18px rgba(245,158,11,.5);
+}
+
+/* ── POPUP ── */
+.leaflet-popup-content-wrapper {
+  background:var(--bg-elevated) !important;
+  border:1px solid var(--border) !important;
+  border-radius:12px !important;
+  box-shadow:0 12px 40px rgba(0,0,0,.7) !important;
+  padding:0 !important;
+}
+.leaflet-popup-content { margin:0 !important; width:260px !important; }
+.leaflet-popup-tip-container { display:none; }
+.leaflet-popup-close-button { color:var(--text-dim) !important; font-size:20px !important; top:10px !important; right:12px !important; }
+
+.pop { padding:16px; }
+.pop-name { font-size:14px; font-weight:600; line-height:1.35; padding-right:22px; margin-bottom:6px; }
+.pop-badge {
+  display:inline-block; font-family:'IBM Plex Mono',monospace;
+  font-size:10px; font-weight:500; padding:2px 6px; border-radius:4px; margin-bottom:10px;
+}
+.b-wc   { background:rgba(34,197,94,.15); color:var(--green); }
+.b-hub  { background:rgba(245,158,11,.15); color:var(--amber); }
+.b-fuel { background:rgba(96,165,250,.15); color:var(--blue); }
+.pop-stats { display:grid; grid-template-columns:1fr 1fr; gap:8px; margin-bottom:10px; }
+.pop-stat { background:var(--bg-surface); border-radius:8px; padding:8px 10px; }
+.psl { font-size:10px; font-family:'IBM Plex Mono',monospace; color:var(--text-dim); text-transform:uppercase; letter-spacing:.08em; margin-bottom:3px; }
+.psv { font-family:'IBM Plex Mono',monospace; font-size:14px; font-weight:600; }
+.rel-bar { height:3px; background:var(--border); border-radius:2px; margin-top:5px; overflow:hidden; }
+.rel-fill { height:100%; border-radius:2px; }
+.pop-access { font-size:11px; margin-bottom:8px; }
+.pop-note { font-size:12px; color:var(--text-dim); margin-bottom:12px; }
+.route-btn {
+  width:100%; background:var(--amber); color:#0F0E0C;
+  border:none; border-radius:8px; padding:10px;
+  font-family:'DM Sans',sans-serif; font-size:13px; font-weight:700;
+  cursor:pointer; letter-spacing:.02em; transition:all .15s;
+}
+.route-btn:hover { background:#FBBF24; transform:translateY(-1px); }
+.route-btn:active { transform:translateY(0); }
+
+/* ── BOTTOM STRIP ── */
+#strip {
+  position:fixed; bottom:0; left:0; right:0;
+  height:var(--strip-h);
+  background:var(--bg-surface);
+  border-top:1px solid var(--border);
+  z-index:900; overflow:hidden;
+  transition:height .38s cubic-bezier(.16,1,.3,1);
+}
+#strip.exp { height:var(--strip-exp); }
+
+.s-handle {
+  display:flex; justify-content:center; align-items:center;
+  padding:10px 16px 6px; cursor:pointer;
+}
+.s-bar {
+  width:36px; height:3px; background:var(--border);
+  border-radius:2px; transition:background .2s;
+}
+.s-handle:hover .s-bar { background:var(--text-dim); }
+
+.s-summary {
+  display:flex; align-items:center;
+  padding:0 16px 12px; gap:12px; cursor:pointer;
+}
+.zone-dot { width:10px; height:10px; border-radius:50%; background:var(--green); flex-shrink:0; }
+.zone-name { font-family:'IBM Plex Mono',monospace; font-size:13px; font-weight:600; }
+.sdiv { width:1px; height:18px; background:var(--border); }
+.spill { font-family:'IBM Plex Mono',monospace; font-size:14px; font-weight:600; color:var(--amber); }
+.spill sub { font-size:11px; color:var(--text-dim); font-weight:400; }
+.s-hint { margin-left:auto; font-size:11px; color:var(--text-dim); font-family:'IBM Plex Mono',monospace; }
+
+.s-body { padding:0 16px 16px; }
+.s-label {
+  font-family:'IBM Plex Mono',monospace; font-size:10px; font-weight:500;
+  color:var(--text-dim); text-transform:uppercase; letter-spacing:.1em; margin-bottom:10px;
+}
+.stats-row { display:grid; grid-template-columns:1fr 1fr 1fr; gap:8px; margin-bottom:12px; }
+.sc {
+  background:var(--bg-elevated); border:1px solid var(--border);
+  border-radius:10px; padding:10px 12px;
+}
+.sc-l { font-size:10px; font-family:'IBM Plex Mono',monospace; color:var(--text-dim); text-transform:uppercase; letter-spacing:.08em; margin-bottom:4px; }
+.sc-v { font-family:'IBM Plex Mono',monospace; font-size:20px; font-weight:600; line-height:1; }
+.sc-v.amb { color:var(--amber); }
+.sc-v.grn { color:var(--green); }
+.sc-v.sm  { font-size:13px; margin-top:2px; }
+.sc-u { font-size:11px; color:var(--text-secondary); margin-top:3px; }
+.plus-btn {
+  background:var(--amber); border:none; color:#0F0E0C;
+  border-radius:4px; padding:2px 8px; font-size:11px; font-weight:700;
+  cursor:pointer; font-family:'DM Sans',sans-serif; margin-top:4px;
+}
+
+.insight {
+  background:var(--bg-elevated);
+  border:1px solid var(--amber-dim);
+  border-radius:10px; padding:12px 14px;
+  display:flex; align-items:flex-start; gap:10px;
+  margin-bottom:12px;
+}
+.i-icon { font-size:15px; flex-shrink:0; margin-top:1px; }
+.i-text { font-size:13px; line-height:1.55; color:var(--text-secondary); transition:opacity .3s; }
+.i-text strong { color:var(--text-primary); font-weight:500; }
+
+.nearby-list { display:flex; flex-direction:column; gap:7px; max-height:150px; overflow-y:auto; }
+.nearby-list::-webkit-scrollbar { width:3px; }
+.nearby-list::-webkit-scrollbar-thumb { background:var(--border); border-radius:2px; }
+
+.nr {
+  display:flex; align-items:center; gap:10px;
+  background:var(--bg-elevated); border:1px solid var(--border);
+  border-radius:10px; padding:9px 12px; cursor:pointer; transition:border-color .15s;
+}
+.nr:hover { border-color:var(--amber-dim); }
+.nr-icon {
+  width:30px; height:30px; border-radius:7px;
+  display:flex; align-items:center; justify-content:center; font-size:14px; flex-shrink:0;
+}
+.ni-wc   { background:rgba(34,197,94,.12); }
+.ni-hub  { background:rgba(245,158,11,.12); }
+.ni-fuel { background:rgba(96,165,250,.12); }
+.nr-info { flex:1; min-width:0; }
+.nr-name { font-size:13px; font-weight:500; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.nr-meta { font-family:'IBM Plex Mono',monospace; font-size:11px; color:var(--text-secondary); margin-top:1px; }
+.nr-arr  { font-size:16px; color:var(--text-dim); }
+
+/* ── FAB ── */
+#fab {
+  position:fixed; right:16px; z-index:800;
+  bottom:calc(var(--strip-h) + 14px);
+  display:flex; flex-direction:column-reverse; align-items:flex-end; gap:10px;
+  transition:bottom .38s cubic-bezier(.16,1,.3,1);
+}
+#fab.exp { bottom:calc(var(--strip-exp) + 14px); }
+
+#fab-main {
+  width:52px; height:52px; border-radius:14px;
+  background:var(--amber); border:none; cursor:pointer;
+  display:flex; align-items:center; justify-content:center;
+  font-size:24px; line-height:1;
+  box-shadow:0 4px 20px rgba(245,158,11,.4);
+  transition:all .22s cubic-bezier(.16,1,.3,1);
+  color:#0F0E0C; font-weight:300;
+}
+#fab-main:hover { transform:scale(1.07); box-shadow:0 6px 26px rgba(245,158,11,.5); }
+#fab-main.on { transform:rotate(45deg); background:var(--bg-elevated); color:var(--text-primary); box-shadow:none; border:1px solid var(--border); }
+
+.fopt {
+  display:flex; align-items:center; gap:10px;
+  opacity:0; transform:translateY(10px) scale(.88);
+  transition:all .28s cubic-bezier(.16,1,.3,1); pointer-events:none;
+}
+.fopt.show { opacity:1; transform:none; pointer-events:all; }
+.fopt:nth-child(2){transition-delay:.03s}
+.fopt:nth-child(3){transition-delay:.06s}
+.fopt:nth-child(4){transition-delay:.09s}
+.fopt-lbl {
+  font-size:12px; font-weight:600;
+  background:var(--bg-elevated); border:1px solid var(--border);
+  padding:6px 12px; border-radius:20px; white-space:nowrap;
+}
+.fopt-btn {
+  width:42px; height:42px; border-radius:12px;
+  background:var(--bg-elevated); border:1px solid var(--border);
+  cursor:pointer; display:flex; align-items:center; justify-content:center;
+  font-size:18px; transition:all .15s;
+}
+.fopt-btn:hover { border-color:var(--amber-dim); }
+
+/* ── MODAL ── */
+#modal {
+  position:fixed; inset:0; z-index:2000;
+  display:none; align-items:flex-end;
+}
+#modal.on { display:flex; }
+.m-backdrop {
+  position:absolute; inset:0;
+  background:rgba(0,0,0,.72); backdrop-filter:blur(3px);
+}
+.m-sheet {
+  position:relative; width:100%;
+  background:var(--bg-elevated);
+  border-top:1px solid var(--border);
+  border-radius:16px 16px 0 0;
+  padding:20px 20px 44px; z-index:1;
+  transform:translateY(100%);
+  transition:transform .3s cubic-bezier(.16,1,.3,1);
+}
+#modal.on .m-sheet { transform:translateY(0); }
+.m-ttl {
+  font-family:'IBM Plex Mono',monospace; font-size:12px; font-weight:600;
+  color:var(--amber); text-transform:uppercase; letter-spacing:.1em; margin-bottom:16px;
+}
+.m-opts { display:flex; flex-direction:column; gap:9px; }
+.m-opt {
+  display:flex; align-items:center; gap:14px;
+  background:var(--bg-surface); border:1px solid var(--border);
+  border-radius:12px; padding:13px 15px; cursor:pointer; transition:all .15s;
+}
+.m-opt:hover { border-color:var(--amber-dim); }
+.m-opt-ico { font-size:22px; width:34px; text-align:center; }
+.m-opt-ttl { font-size:14px; font-weight:600; }
+.m-opt-dsc { font-size:12px; color:var(--text-secondary); margin-top:1px; }
+
+/* ── TOAST ── */
+#toast {
+  position:fixed; top:58px; left:50%;
+  transform:translateX(-50%) translateY(-8px);
+  background:var(--bg-elevated); border:1px solid var(--green);
+  color:var(--green); font-family:'IBM Plex Mono',monospace;
+  font-size:12px; font-weight:600;
+  padding:9px 20px; border-radius:20px;
+  z-index:3000; opacity:0; pointer-events:none; white-space:nowrap;
+  transition:all .28s cubic-bezier(.16,1,.3,1);
+}
+#toast.show { opacity:1; transform:translateX(-50%) translateY(0); }
+
+/* ── FATIGUE NUDGE ── */
+#nudge {
+  position:fixed; left:12px; right:12px;
+  bottom:calc(var(--strip-h) + 12px);
+  background:linear-gradient(135deg,#1A1400,#1A1200);
+  border:1px solid var(--amber-dim);
+  border-radius:12px; padding:12px 14px;
+  display:flex; align-items:center; gap:12px;
+  z-index:700;
+  opacity:0; transform:translateY(20px); pointer-events:none;
+  transition:all .4s cubic-bezier(.16,1,.3,1);
+}
+#nudge.show { opacity:1; transform:translateY(0); pointer-events:all; }
+.nudge-ico { font-size:22px; }
+.nudge-txt { flex:1; }
+.nudge-ttl { font-size:13px; font-weight:600; color:var(--amber); }
+.nudge-sub { font-size:12px; color:var(--text-secondary); margin-top:1px; }
+.nudge-x { font-size:16px; color:var(--text-dim); cursor:pointer; padding:4px; }
+</style>
+</head>
+<body>
+
+<!-- TOP BAR -->
+<div id="topbar">
+  <div class="tb-left">
+    <span class="logo">JOCO</span>
+    <div class="vdiv"></div>
+    <div class="active-dot"></div>
+    <span id="timer">00:00:00</span>
+  </div>
+  <div id="wx-badge" onclick="toggleBanner()">🌧 Rain in 12m</div>
+</div>
+
+<!-- WEATHER BANNER -->
+<div id="wx-banner">
+  <div>
+    <div class="wx-text">🌧 Rain arriving in ~12 min &mdash; wind 18 mph from NW</div>
+    <div class="wx-sub">Nearest hub with gear: JOCO Hub 42nd St &mdash; 4 min away</div>
+  </div>
+  <span class="wx-dismiss" onclick="dismissBanner()">✕</span>
+</div>
+
+<!-- MAP -->
+<div id="map"></div>
+
+<!-- BOTTOM STRIP -->
+<div id="strip">
+  <div class="s-handle" onclick="toggleStrip()"><div class="s-bar"></div></div>
+  <div class="s-summary" onclick="toggleStrip()">
+    <div style="display:flex;align-items:center;gap:6px">
+      <div class="zone-dot"></div>
+      <span class="zone-name">MIDTOWN</span>
+    </div>
+    <div class="sdiv"></div>
+    <div class="spill" id="rate-pill">$21.40<sub>/hr</sub></div>
+    <div class="sdiv"></div>
+    <div class="spill" id="drop-pill">9<sub> drops</sub></div>
+    <div class="s-hint" id="s-hint">▲ details</div>
+  </div>
+
+  <div class="s-body">
+    <div class="s-label">Shift Stats</div>
+    <div class="stats-row">
+      <div class="sc">
+        <div class="sc-l">$/HR</div>
+        <div class="sc-v amb" id="s-rate">$21.40</div>
+        <div class="sc-u">earnings rate</div>
+      </div>
+      <div class="sc">
+        <div class="sc-l">DROPS</div>
+        <div class="sc-v" id="s-drops">9</div>
+        <div class="sc-u">
+          <button class="plus-btn" onclick="addDrop()">+ drop</button>
+        </div>
+      </div>
+      <div class="sc">
+        <div class="sc-l">ZONE</div>
+        <div class="sc-v grn sm">HIGH</div>
+        <div class="sc-u">demand now</div>
+      </div>
+    </div>
+
+    <div class="insight">
+      <div class="i-icon">💡</div>
+      <div class="i-text" id="insight">
+        <strong>Lunch surge peaking.</strong> Stay in Midtown for next 20 min — demand drops sharply after 2 PM.
+      </div>
+    </div>
+
+    <div class="s-label">Nearest Stops</div>
+    <div class="nearby-list" id="nr-list"></div>
+  </div>
+</div>
+
+<!-- FAB -->
+<div id="fab">
+  <button id="fab-main" onclick="toggleFab()">+</button>
+  <div class="fopt" id="fo1"><span class="fopt-lbl">Rate Restroom</span><button class="fopt-btn" onclick="openLog('wc')">🚻</button></div>
+  <div class="fopt" id="fo2"><span class="fopt-lbl">Flag Hazard</span><button class="fopt-btn" onclick="openLog('haz')">⚠️</button></div>
+  <div class="fopt" id="fo3"><span class="fopt-lbl">Hub Status</span><button class="fopt-btn" onclick="openLog('hub')">⬡</button></div>
+</div>
+
+<!-- MODAL -->
+<div id="modal">
+  <div class="m-backdrop" onclick="closeModal()"></div>
+  <div class="m-sheet">
+    <div class="m-ttl" id="m-ttl">Quick Log</div>
+    <div class="m-opts" id="m-opts"></div>
+  </div>
+</div>
+
+<!-- NUDGE -->
+<div id="nudge">
+  <div class="nudge-ico">⏱</div>
+  <div class="nudge-txt">
+    <div class="nudge-ttl">3 hours riding</div>
+    <div class="nudge-sub">Nearest JOCO Hub is 2 min away &mdash; grab water + recharge</div>
+  </div>
+  <span class="nudge-x" onclick="dismissNudge()">✕</span>
+</div>
+
+<!-- TOAST -->
+<div id="toast"></div>
+
+<script>
+// ── DATA ──
+const STOPS = [
+  { id:'s1', type:'wc',   name:'Bryant Park Public WC',          lat:40.7536, lng:-73.9832, score:87, access:true,  eta:3,  dist:'0.4 mi', note:'Clean, free, open 7am–10pm', bikes:null },
+  { id:'s2', type:'wc',   name:'Grand Central – Lower Level',     lat:40.7527, lng:-73.9772, score:74, access:true,  eta:5,  dist:'0.7 mi', note:'Requires MetroCard tap entry', bikes:null },
+  { id:'s3', type:'wc',   name:'Penn Station – 8th Ave',          lat:40.7506, lng:-73.9971, score:48, access:false, eta:9,  dist:'1.2 mi', note:'Often crowded, access unreliable', bikes:null },
+  { id:'s4', type:'hub',  name:'JOCO Hub — 42nd St',              lat:40.7549, lng:-73.9840, score:100,access:true,  eta:2,  dist:'0.2 mi', note:'Fast charge · gear locker · water', bikes:6 },
+  { id:'s5', type:'hub',  name:'JOCO Hub — 34th St',              lat:40.7484, lng:-73.9967, score:100,access:true,  eta:7,  dist:'1.0 mi', note:'Swap available · 3 bikes ready',  bikes:3 },
+  { id:'s6', type:'fuel', name:'Starbucks — 7th Ave',             lat:40.7580, lng:-73.9855, score:91, access:true,  eta:4,  dist:'0.5 mi', note:'Courier-confirmed · no purchase req.', bikes:null },
+  { id:'s7', type:'fuel', name:'Duane Reade — Lexington Ave',     lat:40.7512, lng:-73.9760, score:78, access:true,  eta:6,  dist:'0.8 mi', note:'Open 24h · restroom key at counter', bikes:null }
+];
+
+const INSIGHTS = [
+  '<strong>Lunch surge peaking.</strong> Stay in Midtown for next 20 min — demand drops sharply after 2 PM.',
+  '<strong>Move south now.</strong> FiDi showing 2.3× demand — 8 min ride, worth the detour.',
+  '<strong>3h on the bike.</strong> Nearest JOCO Hub is 2 min east — quick reset before the dinner rush.',
+  '<strong>Weather window closing.</strong> Rain in ~12 min — grab poncho at Hub 42nd now.',
+  '<strong>Prime earning window.</strong> Your hourly is 18% above daily average — hold current position.'
+];
+
+const MODALS = {
+  wc: {
+    ttl: '🚻 Rate This Restroom',
+    opts: [
+      { ico:'✅', ttl:'Clean & accessible', dsc:'No issues — would recommend to other couriers' },
+      { ico:'⚠️', ttl:'It\'s ok',           dsc:'Works but not great, some issues' },
+      { ico:'🚫', ttl:'Avoid',              dsc:'Closed, broken, or access was denied' }
+    ]
+  },
+  haz: {
+    ttl: '⚠️ Flag a Road Hazard',
+    opts: [
+      { ico:'🕳',  ttl:'Pothole / broken surface', dsc:'Pins hazard to your current location' },
+      { ico:'🚧',  ttl:'Construction blocking lane', dsc:'Adds temp construction warning' },
+      { ico:'🌊',  ttl:'Flooding / standing water',  dsc:'Creates short-term hazard zone' },
+      { ico:'🔍',  ttl:'Theft hotspot',              dsc:'Warn other couriers in this area' }
+    ]
+  },
+  hub: {
+    ttl: '⬡ Update Hub Status',
+    opts: [
+      { ico:'✅', ttl:'Bikes available',         dsc:'Current hub has swap bikes ready' },
+      { ico:'❌', ttl:'No bikes available',      dsc:'Hub is empty right now' },
+      { ico:'🎒', ttl:'Essentials stocked',      dsc:'Ponchos, tubes, water confirmed available' }
+    ]
+  }
+};
+
+// ── STATE ──
+const USER = { lat: 40.7549, lng: -73.9890 };
+let map, routeLayer;
+let shiftStart = Date.now();
+let drops = 9;
+let insightIdx = 0;
+let stripOpen = false;
+let fabOpen = false;
+let bannerUp = false;
+
+// ── HELPERS ──
+function scoreColor(s) {
+  return s >= 80 ? '#22C55E' : s >= 60 ? '#EAB308' : '#EF4444';
+}
+
+function toast(msg) {
+  const t = document.getElementById('toast');
+  t.textContent = msg;
+  t.classList.add('show');
+  setTimeout(() => t.classList.remove('show'), 2600);
+}
+
+// ── MAP ──
+function initMap() {
+  map = L.map('map', {
+    center: [USER.lat, USER.lng],
+    zoom: 15,
+    zoomControl: false,
+    attributionControl: true
+  });
+
+  L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png', {
+    maxZoom: 19,
+    subdomains: 'abcd',
+    attribution: '© <a href="https://carto.com">CARTO</a>'
+  }).addTo(map);
+
+  // User dot
+  L.marker([USER.lat, USER.lng], {
+    icon: L.divIcon({ className:'', html:'<div class="m-user"></div>', iconSize:[14,14], iconAnchor:[7,7] })
+  }).addTo(map);
+
+  // Stop markers
+  STOPS.forEach((s, i) => {
+    const isPrimary = (s.id === 's4'); // nearest hub gets pulse
+    const typeClass = s.type === 'wc' ? 'm-wc' : s.type === 'hub' ? 'm-hub' : 'm-fuel';
+    const emoji     = s.type === 'wc' ? '🚻' : s.type === 'hub' ? '⬡' : '☕';
+    const gc        = s.type === 'wc' ? scoreColor(s.score) : s.type === 'hub' ? '#F59E0B' : '#60A5FA';
+    const pulse     = isPrimary ? '<div class="m-pulse"></div>' : '';
+
+    const icon = L.divIcon({
+      className: '',
+      html: `<div class="m-wrap"><div class="m-pin ${typeClass}" style="--gc:${gc}">${pulse}${emoji}</div></div>`,
+      iconSize: [38, 46], iconAnchor: [19, 44], popupAnchor: [0, -48]
+    });
+
+    L.marker([s.lat, s.lng], { icon })
+      .addTo(map)
+      .bindPopup(buildPopup(s), { maxWidth: 280, className: '' });
+  });
+}
+
+function buildPopup(s) {
+  const gc      = s.type === 'wc' ? scoreColor(s.score) : s.type === 'hub' ? '#F59E0B' : '#60A5FA';
+  const badge   = s.type === 'wc' ? 'b-wc' : s.type === 'hub' ? 'b-hub' : 'b-fuel';
+  const blabel  = s.type === 'wc' ? 'RESTROOM' : s.type === 'hub' ? 'JOCO HUB' : 'FUEL STOP';
+  const stat2   = s.type === 'hub'
+    ? `<div class="pop-stat"><div class="psl">BIKES</div><div class="psv" style="color:${gc}">${s.bikes} avail</div></div>`
+    : `<div class="pop-stat"><div class="psl">SCORE</div><div class="psv" style="color:${gc}">${s.score}/100</div>
+       <div class="rel-bar"><div class="rel-fill" style="width:${s.score}%;background:${gc}"></div></div></div>`;
+  const access  = s.access
+    ? `<div class="pop-access" style="color:var(--green)">✓ Access confirmed</div>`
+    : `<div class="pop-access" style="color:var(--yellow)">⚠ Access unconfirmed</div>`;
+
+  return `<div class="pop">
+    <div class="pop-name">${s.name}</div>
+    <div class="pop-badge ${badge}">${blabel}</div>
+    <div class="pop-stats">
+      <div class="pop-stat"><div class="psl">ETA</div><div class="psv">${s.eta} min</div></div>
+      ${stat2}
+    </div>
+    ${access}
+    <div class="pop-note">${s.note}</div>
+    <button class="route-btn" onclick="routeTo(${s.lat},${s.lng},'${s.name.replace(/'/g,"\\'")}')">Route me here →</button>
+  </div>`;
+}
+
+// ── ROUTING ──
+function routeTo(lat, lng, name) {
+  if (routeLayer) map.removeLayer(routeLayer);
+  const mid = [(USER.lat + lat) / 2 + .0008, (USER.lng + lng) / 2 - .0003];
+  routeLayer = L.polyline([[USER.lat, USER.lng], mid, [lat, lng]], {
+    color: '#F59E0B', weight: 4, opacity: .85, lineCap: 'round', lineJoin: 'round'
+  }).addTo(map);
+  map.fitBounds(routeLayer.getBounds(), { padding: [60, 60] });
+  map.closePopup();
+  toast(`Routing to ${name}`);
+}
+
+// ── TIMER ──
+function tick() {
+  const e = Math.floor((Date.now() - shiftStart) / 1000);
+  const h = String(Math.floor(e / 3600)).padStart(2,'0');
+  const m = String(Math.floor((e % 3600) / 60)).padStart(2,'0');
+  const s = String(e % 60).padStart(2,'0');
+  document.getElementById('timer').textContent = `${h}:${m}:${s}`;
+  const hrs = e / 3600;
+  const rate = hrs > 0 ? (drops * 6.50 / hrs).toFixed(2) : '0.00';
+  document.getElementById('s-rate').textContent = `$${rate}`;
+  document.getElementById('rate-pill').innerHTML = `$${rate}<sub>/hr</sub>`;
+}
+setInterval(tick, 1000);
+tick();
+
+// ── DROPS ──
+function addDrop() {
+  drops++;
+  document.getElementById('s-drops').textContent = drops;
+  document.getElementById('drop-pill').innerHTML = `${drops}<sub> drops</sub>`;
+  toast(`Drop #${drops} logged ✓`);
+}
+
+// ── NEARBY LIST ──
+function buildNearbyList() {
+  const ni = { wc:'ni-wc', hub:'ni-hub', fuel:'ni-fuel' };
+  const em = { wc:'🚻', hub:'⬡', fuel:'☕' };
+  const sorted = [...STOPS].sort((a,b) => a.eta - b.eta).slice(0,4);
+  document.getElementById('nr-list').innerHTML = sorted.map(s => `
+    <div class="nr" onclick="flyTo(${s.lat},${s.lng})">
+      <div class="nr-icon ${ni[s.type]}">${em[s.type]}</div>
+      <div class="nr-info">
+        <div class="nr-name">${s.name}</div>
+        <div class="nr-meta">${s.eta} min · ${s.dist}${s.type==='hub' ? ` · ${s.bikes} bikes` : ` · score ${s.score}`}</div>
+      </div>
+      <div class="nr-arr">›</div>
+    </div>`).join('');
+}
+
+function flyTo(lat, lng) {
+  map.flyTo([lat, lng], 16, { duration: .8 });
+  if (stripOpen) toggleStrip();
+}
+
+buildNearbyList();
+
+// ── STRIP ──
+function toggleStrip() {
+  stripOpen = !stripOpen;
+  const strip = document.getElementById('strip');
+  const fab   = document.getElementById('fab');
+  strip.classList.toggle('exp', stripOpen);
+  fab.classList.toggle('exp', stripOpen);
+  document.getElementById('s-hint').textContent = stripOpen ? '▼ collapse' : '▲ details';
+  // Nudge should be hidden behind strip when expanded
+  document.getElementById('nudge').style.bottom = stripOpen
+    ? `calc(var(--strip-exp) + 12px)` : `calc(var(--strip-h) + 12px)`;
+  setTimeout(() => map && map.invalidateSize(), 400);
+}
+
+// ── BANNER ──
+function toggleBanner() { bannerUp ? dismissBanner() : showBanner(); }
+function showBanner() {
+  bannerUp = true;
+  document.getElementById('wx-banner').classList.add('show');
+  document.getElementById('map').classList.add('banner');
+}
+function dismissBanner() {
+  bannerUp = false;
+  document.getElementById('wx-banner').classList.remove('show');
+  document.getElementById('map').classList.remove('banner');
+  setTimeout(() => map && map.invalidateSize(), 380);
+}
+setTimeout(showBanner, 1800);
+
+// ── FAB ──
+function toggleFab() {
+  fabOpen = !fabOpen;
+  document.getElementById('fab-main').classList.toggle('on', fabOpen);
+  ['fo1','fo2','fo3'].forEach(id => document.getElementById(id).classList.toggle('show', fabOpen));
+}
+
+// ── MODAL ──
+function openLog(type) {
+  if (fabOpen) toggleFab();
+  const c = MODALS[type];
+  document.getElementById('m-ttl').textContent = c.ttl;
+  document.getElementById('m-opts').innerHTML = c.opts.map(o => `
+    <div class="m-opt" onclick="submitLog('${o.ttl.replace(/'/g,"\\'")}')">
+      <div class="m-opt-ico">${o.ico}</div>
+      <div><div class="m-opt-ttl">${o.ttl}</div><div class="m-opt-dsc">${o.dsc}</div></div>
+    </div>`).join('');
+  document.getElementById('modal').classList.add('on');
+}
+function submitLog(label) {
+  closeModal();
+  toast(`✓ "${label}" logged — thanks!`);
+}
+function closeModal() {
+  document.getElementById('modal').classList.remove('on');
+}
+
+// ── FATIGUE NUDGE ──
+setTimeout(() => {
+  document.getElementById('nudge').classList.add('show');
+}, 8000); // show after 8s for demo
+
+function dismissNudge() {
+  document.getElementById('nudge').classList.remove('show');
+}
+
+// ── AI INSIGHT ROTATION ──
+setInterval(() => {
+  insightIdx = (insightIdx + 1) % INSIGHTS.length;
+  const el = document.getElementById('insight');
+  el.style.opacity = '0';
+  setTimeout(() => { el.innerHTML = INSIGHTS[insightIdx]; el.style.opacity = '1'; }, 320);
+}, 12000);
+
+// ── BOOT ──
+initMap();
+</script>
+</body>
+</html>
